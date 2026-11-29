@@ -22,11 +22,11 @@ app = FastAPI(
     description="DataInsight AI - Complete AI-Powered Data Science and Analytics Platform API"
 )
 
-# Configure CORS
+# Configure CORS — allow all origins in production so any Netlify domain works
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

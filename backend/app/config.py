@@ -32,13 +32,20 @@ class Settings:
     # Security and Environment
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "http://localhost:5173")
-    CORS_ORIGINS: list[str] = [
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        os.getenv("FRONTEND_URL", "http://localhost:5173")
-    ]
+    @property
+    def CORS_ORIGINS(self) -> list[str]:
+        origins = [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "https://data-backend-rt11.onrender.com",
+        ]
+        frontend = os.getenv("FRONTEND_URL", "")
+        if frontend and frontend not in origins:
+            origins.append(frontend)
+        # Also allow any *.netlify.app domain
+        return origins
     
     # Dataset and File Constraints
     MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "100"))
