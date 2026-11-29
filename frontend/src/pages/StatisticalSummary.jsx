@@ -26,7 +26,10 @@ export default function StatisticalSummary() {
     return (
       <div className="p-12 text-center text-slate-500">
         <div className="w-8 h-8 border-2 border-brand-500 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-        Calculating statistical moments and distribution percentiles...
+        <p className="font-medium text-slate-700">Calculating statistical moments...</p>
+        <p className="text-xs text-slate-400 mt-2">
+          If this is the first request, the server may take up to 60 seconds to wake up (Render free tier).
+        </p>
       </div>
     );
   }

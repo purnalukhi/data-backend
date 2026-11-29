@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { DatasetProvider } from './context/DatasetContext';
 import { WorkflowProvider } from './context/WorkflowContext';
 import AppLayout from './components/layout/AppLayout';
+import { healthApi } from './services/api';
 
 // Pages
 import DataInsertion from './pages/DataInsertion';
@@ -31,6 +32,11 @@ import AIChat from './pages/AIChat';
 import Reports from './pages/Reports';
 
 export default function App() {
+  // Pre-warm the Render backend on first page load to reduce cold-start delay
+  useEffect(() => {
+    healthApi.check().catch(() => {});
+  }, []);
+
   return (
     <Router>
       <DatasetProvider>

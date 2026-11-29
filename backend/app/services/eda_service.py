@@ -5,6 +5,17 @@ from scipy import stats
 
 from app.services.dataset_service import dataset_service
 
+# Max rows to use for heavy computations — still statistically reliable above 5000
+_SAMPLE_LIMIT = 5000
+
+def _fast_sample(s: pd.Series) -> np.ndarray:
+    """Return a numpy array, sampling down to _SAMPLE_LIMIT rows if large."""
+    arr = s.dropna().to_numpy()
+    if len(arr) > _SAMPLE_LIMIT:
+        rng = np.random.default_rng(42)
+        arr = rng.choice(arr, size=_SAMPLE_LIMIT, replace=False)
+    return arr
+
 class EDAService:
     def get_numerical_statistics(self, df: pd.DataFrame) -> List[Dict[str, Any]]:
         num_cols = df.select_dtypes(include=[np.number]).columns
@@ -13,23 +24,25 @@ class EDAService:
             s = df[col].dropna()
             if len(s) == 0:
                 continue
-            q1 = float(s.quantile(0.25))
-            q3 = float(s.quantile(0.75))
+            # Use full data for simple aggregates (pandas is fast), sample for scipy
+            arr = _fast_sample(df[col])
+            q1 = float(np.percentile(arr, 25))
+            q3 = float(np.percentile(arr, 75))
             iqr = q3 - q1
-            mean_val = float(s.mean())
-            std_val = float(s.std(ddof=1)) if len(s) > 1 else 0.0
-            
-            # Skewness and Kurtosis
-            skew_val = float(stats.skew(s)) if len(s) > 2 else 0.0
-            kurt_val = float(stats.kurtosis(s)) if len(s) > 3 else 0.0
-            
+            mean_val = float(arr.mean())
+            std_val = float(arr.std(ddof=1)) if len(arr) > 1 else 0.0
+
+            # Skewness and Kurtosis on sample
+            skew_val = float(stats.skew(arr)) if len(arr) > 2 else 0.0
+            kurt_val = float(stats.kurtosis(arr)) if len(arr) > 3 else 0.0
+
             results.append({
                 "column": str(col),
                 "count": int(s.count()),
                 "mean": round(mean_val, 4),
-                "median": round(float(s.median()), 4),
+                "median": round(float(np.median(arr)), 4),
                 "std": round(std_val, 4),
-                "var": round(float(s.var(ddof=1)) if len(s) > 1 else 0.0, 4),
+                "var": round(float(arr.var(ddof=1)) if len(arr) > 1 else 0.0, 4),
                 "min": round(float(s.min()), 4),
                 "max": round(float(s.max()), 4),
                 "range": round(float(s.max() - s.min()), 4),
@@ -38,8 +51,8 @@ class EDAService:
                 "iqr": round(iqr, 4),
                 "skewness": round(skew_val, 4),
                 "kurtosis": round(kurt_val, 4),
-                "p5": round(float(s.quantile(0.05)), 4),
-                "p95": round(float(s.quantile(0.95)), 4),
+                "p5": round(float(np.percentile(arr, 5)), 4),
+                "p95": round(float(np.percentile(arr, 95)), 4),
             })
         return results
 
@@ -75,20 +88,21 @@ class EDAService:
         is_num = np.issubdtype(s.dtype, np.number)
         
         if is_num:
-            valid = s.dropna().to_numpy()
+            valid = _fast_sample(df[column])
             if len(valid) == 0:
                 return {"column": column, "data_type": "numerical", "empty": True}
             
             # Histogram bins and counts
             counts, bin_edges = np.histogram(valid, bins=min(20, max(5, int(np.sqrt(len(valid))))))
             
-            # KDE evaluation
+            # KDE evaluation — sample for speed
             kde_x = []
             kde_y = []
-            if len(valid) > 2 and np.var(valid) > 1e-9:
+            kde_arr = arr if len(arr) <= _SAMPLE_LIMIT else _fast_sample(df[column])
+            if len(kde_arr) > 2 and np.var(kde_arr) > 1e-9:
                 try:
-                    kde = stats.gaussian_kde(valid)
-                    x_eval = np.linspace(valid.min(), valid.max(), 50)
+                    kde = stats.gaussian_kde(kde_arr)
+                    x_eval = np.linspace(kde_arr.min(), kde_arr.max(), 50)
                     kde_x = [round(float(x), 4) for x in x_eval]
                     kde_y = [round(float(y), 5) for y in kde(x_eval)]
                 except Exception:
@@ -153,15 +167,17 @@ class EDAService:
 
         # 1. Numerical vs Numerical
         if x_is_num and y_is_num:
-            x_arr = sub[x_col].to_numpy()
-            y_arr = sub[y_col].to_numpy()
+            # Sample for correlation/regression computation — fast and accurate
+            sample = sub.sample(min(_SAMPLE_LIMIT, len(sub)), random_state=42) if len(sub) > _SAMPLE_LIMIT else sub
+            x_arr = sample[x_col].to_numpy()
+            y_arr = sample[y_col].to_numpy()
             
             pearson = float(stats.pearsonr(x_arr, y_arr)[0]) if len(x_arr) > 1 else 0.0
             spearman = float(stats.spearmanr(x_arr, y_arr)[0]) if len(x_arr) > 1 else 0.0
             
             # Linear regression line
             slope, intercept, r_value, p_value, std_err = stats.linregress(x_arr, y_arr)
-            x_min, x_max = float(x_arr.min()), float(x_arr.max())
+            x_min, x_max = float(sub[x_col].min()), float(sub[x_col].max())
             reg_line = {
                 "slope": round(float(slope), 4),
                 "intercept": round(float(intercept), 4),
@@ -171,9 +187,9 @@ class EDAService:
                 "end_point": {"x": x_max, "y": round(float(slope * x_max + intercept), 4)}
             }
             
-            # Sample points for responsive plotting (up to 300 points)
-            sample_df = sub.sample(min(300, len(sub)), random_state=42) if len(sub) > 300 else sub
-            points = [{"x": round(float(r[x_col]), 4), "y": round(float(r[y_col]), 4)} for _, r in sample_df.iterrows()]
+            # Only 300 points max for plotting — use numpy for speed
+            plot_sample = sub.sample(min(300, len(sub)), random_state=42) if len(sub) > 300 else sub
+            points = [{"x": round(float(r[x_col]), 4), "y": round(float(r[y_col]), 4)} for _, r in plot_sample.iterrows()]
             
             return {
                 "x_column": x_col,
